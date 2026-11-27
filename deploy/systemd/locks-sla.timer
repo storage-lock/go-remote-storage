@@ -1,0 +1,11 @@
+[Unit]
+Description=Lock store SLA maintenance timer
+
+[Timer]
+# 每小时备份一次；免费服务上 7 份备份 ≈ 7 小时的回滚窗口。
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

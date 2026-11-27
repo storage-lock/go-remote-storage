@@ -1,0 +1,26 @@
+{
+  "_comment": [
+    "这是客户端内置的默认发现文档（随二进制发布，托管在 jsDelivr / raw.githubusercontent）。",
+    "它只包含公开信息：服务身份、当前地址、以及签发这份清单的公钥。",
+    "客户端用**已钉住的公钥**验证签名后才采纳，这份文件被篡改只会被丢弃，",
+    "不会让客户端把租户 secret 发到攻击者的地址。",
+    "",
+    "生成方法（在服务端机器上执行，使用该服务的身份私钥）：",
+    "  remote-storage-server --print-discovery \\",
+    "    --identity storage-lock-cloud/default \\",
+    "    --public-url https://locks.zhaixingren.cn \\",
+    "    --identity-key /var/lib/remote-storage/identity.key",
+    "",
+    "更简单的做法：从 /v1/discovery 直接抓现成的（同一份内容、同一份签名）：",
+    "  curl -s https://locks.zhaixingren.cn/v1/discovery > deploy/discovery.json",
+    "",
+    "迁移时：先把新地址写进 successors，跑一段时间确认两边都正常，",
+    "再把 base_url 改成新地址推上去。客户端会逐个探测并验签。",
+    "当前为空文档：表示\"尚未配置公共默认服务\"，客户端会回落到内置地址。"
+  ],
+  "identity": "",
+  "base_url": "",
+  "public_key": "",
+  "signature": "",
+  "note": "unset: no public default lock service has been published yet"
+}

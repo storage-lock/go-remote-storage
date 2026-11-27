@@ -1,0 +1,16 @@
+[Unit]
+Description=Lock store SLA maintenance (backup / integrity / disk watermark)
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+# 用宿主机 python3 的 sqlite3 模块做在线备份，不依赖容器内工具。
+ExecStart=/usr/bin/python3 /usr/local/bin/locks-sla.py backup --db /srv/remote-storage/data/remote-locks.db --out /srv/remote-storage/backups --keep 7
+ExecStartPost=/usr/bin/python3 /usr/local/bin/locks-sla.py check --db /srv/remote-storage/data/remote-locks.db
+# 备份后顺手截断 WAL：批量清理会把 WAL 撑到高水位，checkpoint 前不会自动缩回。
+ExecStartPost=/usr/bin/python3 /usr/local/bin/locks-sla.py checkpoint --db /srv/remote-storage/data/remote-locks.db --vacuum
+ExecStartPost=/usr/bin/python3 /usr/local/bin/locks-sla.py status --db /srv/remote-storage/data/remote-locks.db --disk-warn-pct 85
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=locks-sla

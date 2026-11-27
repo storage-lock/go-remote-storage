@@ -33,6 +33,10 @@ func TestRouteLabelIsLowCardinality(t *testing.T) {
 	for _, p := range []string{"/wp-admin", "/.env", "/random-1", "/random-2"} {
 		require.Equal(t, "other", metrics.RouteLabel(p))
 	}
+
+	// 租户签发端点必须有自己的 label，而不是落到 other——
+	// 否则新增租户的速率就观测不到了。
+	require.Equal(t, "/v1/tenant", metrics.RouteLabel("/v1/tenant"))
 }
 
 // TestMetricsEndpointServes 验证 /metrics 端点可访问且输出合法格式。

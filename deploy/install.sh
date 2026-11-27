@@ -27,20 +27,30 @@ id -u "$APP" >/dev/null 2>&1 || useradd --system --shell /usr/sbin/nologin --hom
 install -d -o "$APP" -g "$APP" -m 0750 "$DATA"
 install -d -o root -g "$APP" -m 0750 "$CONF"
 
-echo "==> 生成访问 token（仅首次）"
+echo "==> 生成租户主密钥（仅首次）"
+#
+# 公共锁服务有两种身份模式：
+#   a) 租户模式（--tenant-mode）：每个用户 POST /v1/tenant 领 secret，互相不可见。
+#      需要固定 REMOTE_STORAGE_TENANT_KEY，否则重启后所有既有凭据全部失效。
+#   b) 单 token 模式：整个服务一把 Bearer token，适合内网/自用。
+# 这里生成的是租户模式的主密钥；想用单 token 模式就注释掉 tenant-mode 那行并把
+# REMOTE_STORAGE_TOKEN 填进 server.env。
 if [[ ! -f "$CONF/server.env" ]]; then
+  KEY=$(head -c 32 /dev/urandom | base64)
   TOKEN=$(head -c 32 /dev/urandom | base64)
   umask 077
-  printf 'REMOTE_STORAGE_TOKEN=%s\n' "$TOKEN" > "$CONF/server.env"
+  {
+    printf 'REMOTE_STORAGE_TENANT_KEY=%s\n' "$KEY"
+    printf '# 单 token 模式用下面这行（需同时去掉 --tenant-mode）\n'
+    printf 'REMOTE_STORAGE_TOKEN=%s\n' "$TOKEN"
+  } > "$CONF/server.env"
   chown root:"$APP" "$CONF/server.env"
   echo "已写入 $CONF/server.env"
   echo
-  echo "  客户端要用的 token："
-  echo "    $TOKEN"
-  echo
-  echo "  ⚠️ 请立刻抄走并妥善保存；文件权限 600，只有 root 和 $APP 组可读。"
+  echo "  租户模式主密钥已生成。不要把 REMOTE_STORAGE_TENANT_KEY 发给任何人——"
+  echo "  它能让持有者推导出所有用户的 tenant_id。客户端用的是自己领的 secret。"
 else
-  echo "$CONF/server.env 已存在，保留原 token"
+  echo "$CONF/server.env 已存在，保留原配置"
 fi
 
 echo "==> 检查 Go 工具链"

@@ -236,6 +236,7 @@ func RouteLabel(path string) string {
 		{"/v1/locks", "/v1/locks"},
 		{"/v1/time", "/v1/time"},
 		{"/v1/capabilities", "/v1/capabilities"},
+		{"/v1/tenant", "/v1/tenant"},
 		{"/v1/health", "/health"},
 		// storage-lock-cloud-api
 		{"/api/v1/locks/", "/api/v1/locks/{id}"},

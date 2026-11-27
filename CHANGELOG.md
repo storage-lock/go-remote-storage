@@ -1,5 +1,104 @@
 # Changelog
 
+## v0.2.0（未发布）
+
+### 新增：地址可变但凭据不丢（发现 + 签名）
+
+零配置方案里唯一的真实风险是"内置默认地址会过时"。三层防线：
+
+- **重定向**：老入口还在时返回 308，客户端自动跟随（已实测自定义头与请求体都保留）。
+- **签名发现文档**：`GET /v1/discovery` 与可托管到 jsDelivr/GitHub 的静态副本，
+  公布"身份 + 当前地址 + 接替地址"，每一行都由服务端身份私钥签名。
+  客户端在所有已知地址都连不上时自动拉取，验签通过后切换，
+  并把新地址写到 `endpoints.json`——不需要重发 CLI、不需要人工改配置。
+- **公钥钉住（TOFU）**：客户端首次接触时把身份公钥写进 `endpoints.json`，
+  之后每次连接都要求签名由同一把公钥验证通过。冒充者即使自称同一身份、
+  用一个自洽的签名，也会因为公钥不一致而被拒绝，**secret 不会被发出去**。
+
+新增 `identity` 包（Ed25519 签名/验签，签名覆盖 `身份 + 规范化地址`）与：
+
+- 服务端 `--identity-key`（首次启动自动生成 0600）、`--public-url`、`--successors`、
+  `--print-discovery`（生成可发布的签名文档）；
+- capabilities 与 401 响应都会回写 `X-Storage-Lock-Identity` /
+  `-Identity-Public-Key` / `-Identity-Signature` / `-Base-URL`，
+  保证"没带凭据也能完成身份可验证性检查"；
+- 客户端 `Config.Fallbacks` / `DiscoveryOnFailure` / `ExplicitAddress` / `PinnedPublicKey`。
+
+实测（真进程、真 SQLite、真网络）：老地址整台下线后，CLI 仅凭签名发现文档
+自愈到新地址，旧锁与 fencing token 完整；冒充者的文档与直连冒充者均被拒绝，
+且 `endpoints.json` 未被污染；公钥变化时报的是可行动的 `KeyChangedError` 而非笼统连接失败。
+
+### 修复
+
+- `endpoints.json` 的进程内缓存改为按文件路径区分。此前只缓存一份，
+  切换 `STORAGE_LOCK_CONFIG_DIR` 后会把上一个目录钉住的公钥带进来，
+  表现为"身份被冒充"的假故障。
+- `learnEndpoint` 原先整体覆盖地址文件，会把刚钉住的 `public_key` 与
+  `successors` 丢掉，导致下次启动又做一遍 TOFU。改为就地更新。
+- `probe` 原先对 `/v1/capabilities` 打两次（先探身份、再拉能力），
+  跨公网时建连时间翻倍；现在复用第一次的响应体，只在 401（租户模式首次还没凭据）时补第二次。
+  `chaos_test.go` 里长期失败的 `TestSlowServerRespectsClientDeadline` 因此转为通过，
+  且错误语义更准确（超时不再被误报成"连不上"）。
+- 多候选地址重试时，`tenant_id` 不再因为 secret 已被加载而留空。
+- 显式给了 `--dsn` / 环境变量地址时不再触发公网发现：用户已经把地址说死，
+  不该再悄悄尝试内置托管文档。
+
+
+### 新增：免注册租户模式（`--tenant-mode`）
+
+公共服务的前提是"多个用户各用各的锁、彼此不可见"，而 v0.1 只有"整个服务一把
+token"。现在服务端加 `--tenant-mode`：
+
+- `POST /v1/tenant` 签发 `{tenant_id, secret}`，服务端不留明文 secret，
+  只保留 HMAC 主密钥（`REMOTE_STORAGE_TENANT_KEY`）；
+- 所有 lock id 落库前加 `tenant/<tenant_id>/` 前缀，`List` 按前缀过滤，
+  记录里的 `lock_id` 对客户端还原成用户可见值；
+- 客户端 `Config.TenantMode`：未配置 Secret 时自动领取并原子落盘
+  （`~/.config/storage-lock/tenant-<服务端>.secret`，0600），
+  同机所有进程复用同一份 → 多个 Agent 天然共享命名空间；
+- 两种鉴权模式互斥（同时配置会拒绝启动）。
+
+已验证：两个用户同名 lock 互不可见、互不阻塞；带别人前缀的 id 无法越界；
+capabilities 探测同样需要凭据；20 并发抢锁 1 成功 19 冲突。
+
+### 新增：保留期清理（默认 30 天）
+
+释放锁写的是墓碑（物理删除会让 fencing token 回退），记录只增不减。
+新增 `--retention 720h` + `--retention-interval`：
+
+- 只删 `LockCount==0` 且超过保留期没变更的记录，**持有中的一律不碰**；
+- 时间基准是服务端存储时间；每轮有 BatchSize 上限；`eligible` 反映积压量；
+- 真实 SQLite 上已验证生效（`retention_swept swept=3`）。
+
+### 新增：SLA 运维工具 `deploy/sla.py`
+
+宿主机 `python3` 自带的 `sqlite3` 模块即可运行，无需额外依赖：
+
+- `backup`：走 SQLite backup API 拿一致性快照（不是 `cp`，WAL 下 `cp` 会漏数据），
+  备份完立刻 `integrity_check`，验不过返回非 0；
+- `check`：完整性 + 外键 + 记录数；
+- `checkpoint`：`wal_checkpoint(TRUNCATE)` 把 WAL 压回 0（批量清理后它会停在高水位，
+  实测 70MB）；`--vacuum` 回收空闲页（实测 631 页里 628 页是空的）；
+- `status`：磁盘水位、WAL 体积、`journal_mode` 是否符合预期；
+- 四者都输出单行 JSON 且用退出码表达结果，可直接挂监控。
+- 配套 `deploy/systemd/locks-sla.{service,timer}`：每小时备份，保留 7 份，
+  备份后自动 check → checkpoint → status。
+
+### 新增：两档管理员清理（§三档清理表见 README）
+
+- `--sweep-stale 168h`：一次性清理"租约过期且没人释放"的僵尸记录；
+- `--purge-prefix tenant/<id>/`：一次性按租户前缀清空（高危，前缀最少 12 字符）。
+两者都跑完即退出，且要求同时给 `--retention`。
+
+### 修复
+
+- Prometheus `RouteLabel` 补 `/v1/tenant`，避免租户签发请求落到 `other` 而无法观测。
+- `--retention-interval` 默认值从 `0` 改为 `1h`；日志改打**实际生效值**
+  （此前出现 `"interval":0`，看起来像清理只跑一次）。
+- 保留期清理每轮增加 DEBUG 级 `retention_pass` 日志，含 `skipped_held`，
+  否则"跑了但一条没删"与"没跑"在日志上无法区分。
+- 服务增加 `SIGQUIT` 处理：`docker kill` 时不再打印误导性的 goroutine 栈。
+
 ## v0.1.0
 
 首个版本。

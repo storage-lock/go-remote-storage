@@ -10,7 +10,9 @@ Group=remote-storage
 WorkingDirectory=/var/lib/remote-storage
 ExecStart=/usr/local/bin/remote-storage-server \
     --addr 127.0.0.1:8443 \
-    --data /var/lib/remote-storage/locks.db
+    --data /var/lib/remote-storage/locks.db \
+    --tenant-mode \
+    --retention 720h
 EnvironmentFile=/etc/remote-storage/server.env
 Restart=always
 RestartSec=3
