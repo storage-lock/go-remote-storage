@@ -19,7 +19,7 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	_ "modernc.org/sqlite"
 	memory_storage "github.com/storage-lock/go-memory-storage"
 	remote "github.com/storage-lock/go-remote-storage"
 	"github.com/storage-lock/go-remote-storage/identity"
@@ -39,6 +39,8 @@ func main() {
 }
 
 func run() error {
+	registerSQLite3Alias()
+
 	addr := flag.String("addr", envOr("REMOTE_STORAGE_ADDR", "127.0.0.1:8443"), "监听地址")
 	data := flag.String("data", envOr("REMOTE_STORAGE_DATA", "remote-locks.db"), "SQLite 数据路径；空表示仅内存（重启即丢）")
 	token := flag.String("token", envOr("REMOTE_STORAGE_TOKEN", ""), "访问令牌；为空表示不鉴权（仅适合回环/内网）")

@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.2.3
+
+### 新增
+
+- 服务端二进制可在 **CGO_ENABLED=0** 下构建：sqlite 驱动改为纯 Go 的
+  `modernc.org/sqlite`（启动时注册成库期望的 `sqlite3` 名字，DSN 写法不变），
+  升级 `go-sqlite3-storage` 到 v0.2.0。
+  意义：VPS 上不再需要 C 工具链，一条静态二进制即可部署（Go 1.22 的老机器也能跑）。
+
+### 修复
+
+- 测试在无 CGO 环境下缺驱动：按 build tag 分流（CGO 用 mattn，纯 Go 用 modernc）。
+
 ## v0.2.0（未发布）
 
 ### 新增：地址可变但凭据不丢（发现 + 签名）
