@@ -25,7 +25,7 @@ package client
 //
 //	1. --dsn / STORAGE_LOCK_CLOUD_URL        临时指定
 //	2. ~/.config/storage-lock/endpoints.json 可被运维或服务端自助更新
-//	3. 内置默认地址
+//	3. 调用方提供的内置默认地址（CLI 传空：本项目不自带公共托管服务）
 //
 // 有了地址文件，"换地址"不需要用户改任何东西，也不需要重发 CLI 版本。
 

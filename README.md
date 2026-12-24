@@ -61,7 +61,7 @@ remote-storage-server \
 
 | 模式 | 启动参数 | 客户端 | 适用 |
 |---|---|---|---|
-| **租户模式**（推荐，公共/免注册） | `--tenant-mode` + 固定 `REMOTE_STORAGE_TENANT_KEY` | 首次自动领 secret，零配置 | 开放给多用户/多 Agent |
+| **租户模式**（推荐，公共/免注册） | `--tenant-mode` + 固定 `REMOTE_STORAGE_TENANT_KEY` | 首次自动领 secret，无需分发 token | 开放给多用户/多 Agent |
 | 单 token | `--token $TOKEN` | 填同一个 token | 内网自用 |
 
 租户模式下所有 lock id 落库前加 `tenant/<id>/` 前缀，`List` 只返回本租户的记录，
@@ -72,7 +72,7 @@ remote-storage-server \
 
 ### 2. 在客户端使用
 
-#### 零配置（推荐给 Agent / 多机协作）
+#### 租户模式（推荐给 Agent / 多机协作）
 
 服务端用 `--tenant-mode` 启动时，客户端**不需要 token**，首次使用会自动领取一份
 租户 secret 并落盘（`~/.config/storage-lock/tenant-<服务端>.secret`，0600）。
@@ -101,8 +101,10 @@ store, err := client.New(ctx, client.Config{
 
 ### 服务端地址会变，怎么办
 
-这是零配置方案里唯一的真实风险：内置默认地址是编译进二进制的常量，
-服务端迁机房/换域名后就过时了。三层防线，按"成本从低到高"排列：
+客户端**没有内置默认地址**（本项目不自带公共托管服务），地址只会来自
+`--dsn` / `STORAGE_LOCK_CLOUD_URL` / 本地 `endpoints.json` / 验签通过的发现文档。
+把地址写进本地文件后，服务端迁机房/换域名就不需要动每一台机器。三层防线，
+按"成本从低到高"排列：
 
 | 场景 | 客户端行为 | 需要运维做什么 |
 |---|---|---|
@@ -116,7 +118,7 @@ store, err := client.New(ctx, client.Config{
 
 ```bash
 # 直接从运行中的服务端抓现成的一份（内容与签名都是现成的）
-curl -s https://locks.zhaixingren.cn/v1/discovery > deploy/discovery.json
+curl -s https://your-locks-server/v1/discovery > deploy/discovery.json
 
 # 或在运维机上离线生成
 remote-storage-server --print-discovery \

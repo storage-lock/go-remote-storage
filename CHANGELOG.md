@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### 变更
+
+- **文档与示例不再使用任何具体生产域名**：README、`deploy/discovery.json`、
+  `--public-url` 帮助文本里的示例地址统一改成 `https://your-locks-server` /
+  `https://locks.your-domain.example`。本项目的云地址由使用方显式提供，
+  不内置公共托管地址；`deploy/discovery.json` 保持空文档（表示"尚未发布公共默认服务"）。
+
 ## v0.2.3
 
 ### 新增

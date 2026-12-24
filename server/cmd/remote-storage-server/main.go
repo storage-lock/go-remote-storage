@@ -62,7 +62,7 @@ func run() error {
 			"启用后 capabilities 与 /v1/discovery 会附带可验证签名；"+
 			"**这是防止冒充者骗取租户 secret 的唯一手段，公网部署必须开启**")
 	publicURL := flag.String("public-url", envOr("REMOTE_STORAGE_PUBLIC_URL", ""),
-		"本节点对外公布的地址（如 https://locks.zhaixingren.cn）。"+
+		"本节点对外公布的地址（如 https://locks.your-domain.example）。"+
 			"用于身份签名与发现文档；反代后面不填会按 X-Forwarded-* 推断")
 	succeed := flag.String("successors", envOr("REMOTE_STORAGE_SUCCESSORS", ""),
 		"发现文档公布的其它可用地址，逗号分隔 url[|说明]。用于灰度迁移，"+
