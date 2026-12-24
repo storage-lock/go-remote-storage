@@ -8,11 +8,12 @@ require (
 	github.com/prometheus/client_golang v1.23.2
 	github.com/storage-lock/go-memory-storage v0.1.0
 	github.com/storage-lock/go-sqlite3-storage v0.2.0
-	github.com/storage-lock/go-storage v0.1.0
-	github.com/storage-lock/go-storage-lock v0.1.0
+	github.com/storage-lock/go-storage v0.1.1
+	github.com/storage-lock/go-storage-lock v0.3.2
 	github.com/storage-lock/go-storage-lock-test v0.1.1
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/sys v0.49.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
@@ -40,5 +41,4 @@ require (
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.64.0 // indirect
 )
