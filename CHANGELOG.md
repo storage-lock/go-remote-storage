@@ -1,8 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.2.5
+_发布日期：2026-12-30_
 
-暂无。
+- build: 依赖对齐到 go-storage v0.2.0 / go-storage-lock v0.3.8
 
 ## v0.2.4
 _发布日期：2026-12-30_
