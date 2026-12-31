@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- ci: workflow 改用 `go-version-file` 读取 go.mod 的 Go 版本，不再写死 1.23/1.25
+
 ## v0.2.5
 _发布日期：2026-12-30_
 
