@@ -48,6 +48,12 @@ type Options struct {
 	// Metrics 可选。非空时记录 HTTP/存储/限流指标。
 	Metrics *metrics.Registry
 
+	// RateLimit 可选。零值时**不限流**，保持老部署行为不变。
+	//
+	// 限流会改变已有客户端的可观测行为，因此必须显式开启，不做"默认安全"的
+	// 隐式收紧——升级后被 429 是最难排查的那类故障。
+	RateLimit RateLimitOptions
+
 	// MaxListItems 限制 List 一次返回的条数，默认 20000。
 	//
 	// 一次性拉全量在锁数量很大时会撑爆内存和响应体。超过上限时返回 413 并提示
@@ -102,16 +108,17 @@ type Authenticator interface {
 
 // Handler 实现远程 Storage 的 HTTP 端点。
 type Handler struct {
-	store     storage.Storage
-	auth      Authenticator
-	tenants   *tenant.Key
-	logger    *slog.Logger
-	maxBody   int64
-	opTimeout time.Duration
-	maxList   int
-	metrics   *metrics.Registry
-	name      string
-	caps      []storage.StorageCapability
+	store       storage.Storage
+	auth        Authenticator
+	tenants     *tenant.Key
+	logger      *slog.Logger
+	maxBody     int64
+	opTimeout   time.Duration
+	maxList     int
+	metrics     *metrics.Registry
+	rateLimiter *RateLimiter
+	name        string
+	caps        []storage.StorageCapability
 	// identity 是服务端对外声明的稳定身份（与域名无关），
 	// 客户端据此确认"换地址后连的还是同一个服务"。
 	identity string
@@ -170,10 +177,15 @@ func New(opts Options) (*Handler, error) {
 	if maxList <= 0 {
 		maxList = 20000
 	}
+	rateLimiter, err := NewRateLimiter(opts.RateLimit, opts.Metrics)
+	if err != nil {
+		return nil, fmt.Errorf("server: invalid rate limit: %w", err)
+	}
 	return &Handler{
 		store: opts.Storage, auth: opts.Authenticator, tenants: opts.Tenants, logger: logger,
 		maxBody: maxBody, opTimeout: timeout, maxList: maxList, metrics: opts.Metrics,
-		name: opts.Storage.GetName(), caps: caps, identity: opts.Identity,
+		rateLimiter: rateLimiter,
+		name:        opts.Storage.GetName(), caps: caps, identity: opts.Identity,
 		identityKey: opts.IdentityKey, configuredBase: strings.TrimRight(strings.TrimSpace(opts.BaseURL), "/"),
 		successors: opts.Successors,
 	}, nil
@@ -211,7 +223,13 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc(remote.RouteTime, h.requireAuth(h.time))
 	mux.HandleFunc(remote.RouteLocks, h.requireAuth(h.list))
 	mux.HandleFunc(remote.RouteLock, h.requireAuth(h.lock))
-	return h.recoverPanic(mux)
+	// 限流包在鉴权外层：未认证的洪水同样消耗连接与 CPU，必须在进入鉴权前挡住。
+	// panic 恢复仍是最外层，限流器自身出错也必须被兜住。
+	var final http.Handler = mux
+	if h.rateLimiter != nil {
+		final = h.rateLimiter.Middleware(mux)
+	}
+	return h.recoverPanic(final)
 }
 
 func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
@@ -434,6 +452,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	if truncated {
 		_, _ = bw.WriteString(`],"truncated":true}`)
+		// 指标是唯一能长期观察"截断发生了多少次"的信号：日志会被轮转掉，
+		// 而截断意味着客户端拿到的是不完整的锁视图，必须能被监控告警。
+		if h.metrics != nil {
+			h.metrics.IncListTruncated()
+		}
 		h.logger.Warn("list truncated",
 			"event", remote_logx.EventListTruncated,
 			"request_id", remote_logx.RequestIDFrom(r.Context()),

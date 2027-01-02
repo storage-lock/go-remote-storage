@@ -424,6 +424,13 @@ storage-lock-cloud-api --remote https://127.0.0.1:8443 --remote-token "$TOKEN"
 
 - **指标**：`/metrics` 暴露 Prometheus 指标（HTTP/存储/限流/鉴权/panic/慢请求），
   label 严格低基数（不用 lock_id/owner_id/IP）。`--metrics=false` 可关闭。
+  其中 `list_truncated_total` 与 `rate_limited_total{scope}` 都有真实采集点：
+  前者在 List 达到 `--max-list-items` 时 +1，后者每次 429 时 +1（见
+  [docs/ops/2027-01-02-observability-and-rate-limit.md](docs/ops/2027-01-02-observability-and-rate-limit.md)）。
+- **入站限流（默认关闭）**：`--rate-limit-per-second` / `--rate-limit-burst` 限单客户端，
+  `--rate-limit-global-per-second` 限总量；超限返回 `429 + code=rate_limited + Retry-After`。
+  `/metrics` 与 `/v1/health` 豁免。代理后面要用真实客户端 IP 时加 `--rate-limit-trust-proxy`
+  （**只有前面是可信反代才能开**，否则伪造 `X-Forwarded-For` 即可绕过）。
 - **日志**：结构化 JSON，每请求带 `request_id`（回写 `X-Request-Id`），
   安全事件用固定 `event` 名，**凭据绝不进日志**。
 - **配套**：`deploy/monitoring/` 有 Prometheus 抓取配置、11 条告警规则

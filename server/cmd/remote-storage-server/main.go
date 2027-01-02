@@ -15,11 +15,11 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	_ "modernc.org/sqlite"
 	memory_storage "github.com/storage-lock/go-memory-storage"
 	remote "github.com/storage-lock/go-remote-storage"
 	"github.com/storage-lock/go-remote-storage/identity"
@@ -29,6 +29,7 @@ import (
 	"github.com/storage-lock/go-remote-storage/tenant"
 	sqlite3_storage "github.com/storage-lock/go-sqlite3-storage"
 	"github.com/storage-lock/go-storage"
+	_ "modernc.org/sqlite"
 )
 
 func main() {
@@ -79,6 +80,19 @@ func run() error {
 	sweepStale := flag.Duration("sweep-stale", 0,
 		"一次性清理僵尸记录后退出：删除租约过期超过该时长的记录（如 168h），0 表示不执行。"+
 			"僵尸=持有者崩溃后再没释放、永久占库的记录；后台清理永远不会碰它们")
+	ratePerSecond := flag.Float64("rate-limit-per-second",
+		envFloat("REMOTE_STORAGE_RATE_LIMIT_PER_SECOND", 0),
+		"每个客户端（默认按 RemoteAddr）每秒允许的请求数；0 表示不限流。"+
+			"被限流的请求返回 429 + code=rate_limited，并计入 rate_limited_total")
+	rateBurst := flag.Int("rate-limit-burst", envInt("REMOTE_STORAGE_RATE_LIMIT_BURST", 0),
+		"单客户端允许的突发量；0 表示等于每秒速率（至少 1）")
+	rateGlobal := flag.Float64("rate-limit-global-per-second",
+		envFloat("REMOTE_STORAGE_RATE_LIMIT_GLOBAL_PER_SECOND", 0),
+		"全局每秒请求上限（保护底层存储）；0 表示不限。两级同时生效时说 429 的原因是 global/client")
+	rateTrustProxy := flag.Bool("rate-limit-trust-proxy",
+		envBool("REMOTE_STORAGE_RATE_LIMIT_TRUST_PROXY"),
+		"从 X-Forwarded-For 首段取客户端 IP。**只有前面是可信反代时才能开**："+
+			"否则任何人伪造该头即可绕过限额")
 	purgePrefix := flag.String("purge-prefix", "",
 		"高危：一次性删除所有以该前缀开头的记录后退出（不区分持有状态）。"+
 			"用于清理压测数据/已注销租户，会让 fencing token 回退。前缀至少 12 字符")
@@ -171,6 +185,12 @@ func run() error {
 	h, err := server.New(server.Options{
 		Storage: store, Authenticator: auth, Tenants: tenants, Logger: logger,
 		MaxListItems: *maxList, Metrics: reg, Identity: *identityID,
+		RateLimit: server.RateLimitOptions{
+			PerSecond:        *ratePerSecond,
+			Burst:            *rateBurst,
+			GlobalPerSecond:  *rateGlobal,
+			TrustProxyHeader: *rateTrustProxy,
+		},
 		IdentityKey: idKey, BaseURL: strings.TrimSpace(*publicURL), Successors: successors,
 	})
 	if err != nil {
@@ -342,6 +362,32 @@ func envBool(k string) bool {
 		return true
 	}
 	return false
+}
+
+// envFloat 读浮点环境变量；未设置或解析失败时返回默认值。
+func envFloat(k string, def float64) float64 {
+	raw := strings.TrimSpace(os.Getenv(k))
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v < 0 {
+		return def
+	}
+	return v
+}
+
+// envInt 读整数环境变量；未设置或解析失败时返回默认值。
+func envInt(k string, def int) int {
+	raw := strings.TrimSpace(os.Getenv(k))
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return def
+	}
+	return v
 }
 
 // envDuration 读时长环境变量；未设置或解析失败时返回默认值。
