@@ -1,5 +1,27 @@
 # Changelog
 
+## 未发布
+
+### 修复
+
+- **清理与删除路径的 TOCTOU（对象存储族会误删活记录）**：`DeleteWithVersion` 的
+  「版本不匹配时一条都不改」只有声明了 `CapabilityAtomicDelete` 的后端才满足，
+  S3/OSS/BOS 族是「读—比对—无条件删除」。服务端四条路径（保留期 `sweep`、
+  僵尸 `SweepStale`、`PurgePrefix`、`DELETE /v1/locks/{id}`）此前一律直接
+  `DeleteWithVersion`，比对通过到真正删除之间有人重新持有就会把活记录删掉，
+  fencing token 归零、ABA 风险回归。现改走新增的 `server/cleanup.go` `removeOrMark`：
+  声明了能力位的走原子删除，未声明的降级为 CAS 改写墓碑（版本 +1、
+  `Extra["storage-lock-sweep-cleaned"]` 打标记），标记键与 `go-storage-lock`
+  的 sweep 字面一致，两边不会互相重复改写。
+- `RetentionResult` 新增 `MarkedForCleanup`，与 `Swept` 分开计数（物理删除才腾空间），
+  日志 `retention_pass` / `retention_swept` / `purge` 同步打出该字段。
+- `DELETE /v1/locks/{id}` 在降级路径上仍返回 200 + `status:"deleted"`
+  （期望版本已推进，调用方语义不变），但新增 `deleted:false` 与
+  `marked_for_cleanup:true`，如实告知记录没有被物理删除。
+- 回归用例 `server/atomic_delete_test.go`（7 条）：用复刻 S3 语义的假存储把
+  「比对通过后、删除前被重新持有」的窗口演出来，修复前 4 条红（两条直接报
+  「记录被误删了」），修复后全绿，并守住「声明了能力的后端仍然真的删掉」。
+
 ## v0.2.6
 _发布日期：2027-01-01_
 

@@ -620,11 +620,22 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request, storedID, visib
 	}
 	ctx, cancel := h.opCtx(r)
 	defer cancel()
-	if err := h.store.DeleteWithVersion(ctx, storedID, req.ExpectedVersion, info); err != nil {
+	deleted, err := removeOrMark(ctx, h.store, storedID, req.ExpectedVersion, info)
+	if err != nil {
 		h.writeStorageError(w, r.Context(), err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	if !deleted {
+		// 后端没有原子条件删除能力：记录没有被物理删除，而是被 CAS 改写成了
+		// 带清理标记的墓碑。对调用方来说"这个 key 已经不存在了"的语义成立
+		// （版本已推进，旧的期望版本永远不会再命中），所以仍然返回 200，
+		// 但把事实告诉客户端，别让人以为空间被腾出来了。
+		writeJSON(w, http.StatusOK, map[string]any{
+			"status": "deleted", "deleted": false, "marked_for_cleanup": true,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "deleted", "deleted": true})
 }
 
 // writeStorageError 把底层错误映射成线协议错误码。

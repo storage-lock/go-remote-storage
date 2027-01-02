@@ -28,7 +28,6 @@ import (
 	"time"
 
 	"github.com/storage-lock/go-storage"
-	storage_lock "github.com/storage-lock/go-storage-lock"
 )
 
 // RetentionOptions 是清理循环的配置。
@@ -49,8 +48,15 @@ type RetentionOptions struct {
 
 // RetentionResult 是单轮清理的结果。
 type RetentionResult struct {
-	// Swept 本轮实际删除的记录数。
+	// Swept 本轮实际物理删除的记录数。
 	Swept int
+	// MarkedForCleanup 本轮降级为"改写墓碑 + 打清理标记"的记录数。
+	//
+	// 底层没有声明 CapabilityAtomicDelete 时（S3/OSS/BOS 等对象存储），
+	// 直接 DeleteWithVersion 是"读—比对—无条件删除"，读与删之间有人重新持有
+	// 这把锁就会被一起删掉，fencing token 归零、ABA 风险回归。这类后端改为
+	// CAS 改写墓碑（版本 +1）并写清理标记，因此不会物理删除，单独计数。
+	MarkedForCleanup int
 	// Eligible 本轮扫到的、符合删除条件的记录数。
 	Eligible int
 	// SkippedHeld 因为仍被持有（LockCount>0）而跳过的记录数。
@@ -159,6 +165,7 @@ func (r *Retention) sweepOnce(ctx context.Context) {
 	r.opts.Logger.Debug("retention pass",
 		"event", "retention_pass",
 		"swept", res.Swept,
+		"marked_for_cleanup", res.MarkedForCleanup,
 		"eligible", res.Eligible,
 		"skipped_held", res.SkippedHeld,
 		"failed", res.Failed,
@@ -168,6 +175,7 @@ func (r *Retention) sweepOnce(ctx context.Context) {
 		r.opts.Logger.Info("retention swept",
 			"event", "retention_swept",
 			"swept", res.Swept,
+			"marked_for_cleanup", res.MarkedForCleanup,
 			"eligible", res.Eligible,
 			"skipped_held", res.SkippedHeld,
 			"failed", res.Failed,
@@ -202,11 +210,12 @@ func (r *Retention) PurgePrefix(ctx context.Context, prefix string) (RetentionRe
 			res.Truncated = true
 			continue
 		}
-		switch err := r.opts.Storage.DeleteWithVersion(ctx, info.LockId, info.Version, info); {
-		case err == nil:
+		switch deleted, err := removeOrMark(ctx, r.opts.Storage, info.LockId, info.Version, info); {
+		case err == nil && deleted:
 			res.Swept++
-		case errors.Is(err, storage_lock.ErrVersionMiss),
-			errors.Is(err, storage_lock.ErrLockNotFound):
+		case err == nil:
+			res.MarkedForCleanup++
+		case classifyCleanupError(err):
 			res.Failed++
 		default:
 			res.Failed++
@@ -223,8 +232,9 @@ func (r *Retention) PurgePrefix(ctx context.Context, prefix string) (RetentionRe
 // includeStale 为真时额外清理"租约过期超过 staleAfter 但仍被标记为持有"的僵尸
 // （崩溃/被抢占后没人释放的记录）。默认 false——后台清理绝不碰 LockCount>0。
 //
-// 删除用 DeleteWithVersion 而不是无条件 DELETE：遍历期间这把锁可能刚好被别人
-// 重新持有（版本变了），条件删除会让它失败，下轮再看——这正是我们要的保护。
+// 删除走 removeOrMark：声明了 CapabilityAtomicDelete 的后端用 DeleteWithVersion
+// （版本不匹配时一条都不改），遍历期间这把锁被别人重新持有会让删除失败，下轮再看；
+// 未声明的后端（对象存储族）降级为 CAS 改写墓碑 + 清理标记，绝不做无条件删除。
 func (r *Retention) sweep(ctx context.Context, includeStale bool) (RetentionResult, error) {
 	start := time.Now()
 	var res RetentionResult
@@ -264,7 +274,10 @@ func (r *Retention) sweep(ctx context.Context, includeStale bool) (RetentionResu
 			} else {
 				res.SkippedHeld++
 			}
-		} else if !lastChange.IsZero() && !lastChange.After(deadline) {
+		} else if !lastChange.IsZero() && !lastChange.After(deadline) &&
+			info.Extra[cleanupMarkerKey] == "" {
+			// 已经走过降级清理的墓碑直接跳过，避免在"没有原子删除能力"的
+			// 后端上每轮都改写同一条记录。
 			eligible = true
 		}
 		if !eligible {
@@ -277,12 +290,14 @@ func (r *Retention) sweep(ctx context.Context, includeStale bool) (RetentionResu
 			res.Truncated = true
 			continue
 		}
-		err := r.opts.Storage.DeleteWithVersion(ctx, info.LockId, info.Version, info)
-		switch {
-		case err == nil:
+		switch deleted, err := removeOrMark(ctx, r.opts.Storage, info.LockId, info.Version, info); {
+		case err == nil && deleted:
 			res.Swept++
-		case errors.Is(err, storage_lock.ErrVersionMiss),
-			errors.Is(err, storage_lock.ErrLockNotFound):
+		case err == nil:
+			// 后端没有原子条件删除能力：降级为改写墓碑 + 打清理标记，
+			// 记录仍在，下一轮按标记跳过。不计入 Swept，否则运维会以为空间腾出来了。
+			res.MarkedForCleanup++
+		case classifyCleanupError(err):
 			// 刚好被并发改动/已删除，不是故障。
 			res.Failed++
 		default:

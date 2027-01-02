@@ -224,6 +224,7 @@ func run() error {
 			"event", "purge",
 			"prefix", *purgePrefix,
 			"swept", res.Swept,
+			"marked_for_cleanup", res.MarkedForCleanup,
 			"eligible", res.Eligible,
 			"failed", res.Failed,
 			"truncated", res.Truncated)

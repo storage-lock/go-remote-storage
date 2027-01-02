@@ -196,7 +196,7 @@ type UpdateRequest struct {
 	InformationJSON string          `json:"information_json"`
 }
 
-// DeleteRequest 是 DeleteWithVersion 的请求体。
+// DeleteRequest 是 DELETE /v1/locks/{id} 的请求体。
 //
 // 带上 InformationJSON 是为了与接口签名一致；服务端不会用它做校验，
 // 语义完全由 ExpectedVersion 决定。
